@@ -50,6 +50,7 @@ dotnet run --project fyserver.csproj
 
 ## 玩家鉴权
 
+- 新账号默认没有任何客户端角色（`dev`、`vip`、`tester` 等）；需要时在后台用户详情页单独授予（需权限管理权限）。已有账号保存过的角色不受影响。
 - 登录下发的令牌带服务端签名（密钥在 `data/player-token.key`，有效期 30 天）；卡组与匹配接口只允许本人操作。
 - 首次登录时记录客户端提交密码的哈希，之后必须一致。客户端密码变化导致无法登录时，可调用 `POST /admin/api/users/{id}/reset-device-secret`（需玩家管理权限）。尚未绑定且客户端提交空密码的账号仍可凭用户名登录。
 - 若所用客户端不兼容，可在 `setting.json` 中关闭 `strictPlayerAuth` 或 `bindDevicePassword`（重启生效）。关闭后任何人知道用户名或玩家 ID 即可冒充。
