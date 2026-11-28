@@ -27,8 +27,9 @@ for file in "$SOURCE"/config/*; do
 done
 
 chown -R fyserver:fyserver "$TARGET"
-chmod 750 "$TARGET"
-chmod +x "$TARGET/fyserver"
+# Packages built on Windows carry world-writable modes; normalize them.
+chmod -R u=rwX,g=rX,o= "$TARGET"
+chmod u+x,g+x "$TARGET/fyserver"
 install -m 644 "$SOURCE/fyserver.service" /etc/systemd/system/fyserver.service
 systemctl daemon-reload
 systemctl enable --now fyserver

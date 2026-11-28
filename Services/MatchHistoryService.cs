@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -198,7 +199,7 @@ public sealed class MatchHistoryService(UserDatabaseConfigurationService databas
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT payload, action_count, turns, status, completed_at FROM fy_match_history {(completedOnly ? "WHERE status = 'completed'" : "WHERE 1 = 1")} AND (@player IS NULL OR left_player_id = @player OR right_player_id = @player) ORDER BY COALESCE(completed_at, started_at) DESC LIMIT @limit";
         AddParameter(command, "@limit", limit);
-        AddParameter(command, "@player", playerId);
+        AddParameter(command, "@player", playerId, DbType.Int32);
         var rows = new List<MatchHistorySummary>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -251,16 +252,16 @@ public sealed class MatchHistoryService(UserDatabaseConfigurationService databas
         await connection.OpenAsync(cancellationToken);
         await using var count = connection.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM fy_match_history WHERE (@status IS NULL OR status = @status) AND (@player IS NULL OR left_player_id = @player OR right_player_id = @player) AND (@playerName IS NULL OR LOWER(left_player_name) LIKE @playerName OR LOWER(right_player_name) LIKE @playerName)";
-        AddParameter(count, "@status", status);
-        AddParameter(count, "@player", playerId);
-        AddParameter(count, "@playerName", playerName == null ? null : "%" + playerName.ToLowerInvariant() + "%");
+        AddParameter(count, "@status", status, DbType.String);
+        AddParameter(count, "@player", playerId, DbType.Int32);
+        AddParameter(count, "@playerName", playerName == null ? null : "%" + playerName.ToLowerInvariant() + "%", DbType.String);
         var total = Convert.ToInt32(await count.ExecuteScalarAsync(cancellationToken));
 
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT payload, action_count, turns, status, completed_at FROM fy_match_history WHERE (@status IS NULL OR status = @status) AND (@player IS NULL OR left_player_id = @player OR right_player_id = @player) AND (@playerName IS NULL OR LOWER(left_player_name) LIKE @playerName OR LOWER(right_player_name) LIKE @playerName) ORDER BY COALESCE(completed_at, started_at) DESC, match_id DESC LIMIT @limit OFFSET @offset";
-        AddParameter(command, "@status", status);
-        AddParameter(command, "@player", playerId);
-        AddParameter(command, "@playerName", playerName == null ? null : "%" + playerName.ToLowerInvariant() + "%");
+        AddParameter(command, "@status", status, DbType.String);
+        AddParameter(command, "@player", playerId, DbType.Int32);
+        AddParameter(command, "@playerName", playerName == null ? null : "%" + playerName.ToLowerInvariant() + "%", DbType.String);
         AddParameter(command, "@limit", pageSize);
         AddParameter(command, "@offset", (page - 1) * pageSize);
         var rows = new List<MatchHistorySummary>();
@@ -651,10 +652,12 @@ public sealed class MatchHistoryService(UserDatabaseConfigurationService databas
         }
         throw new InvalidOperationException("不支持的对局历史数据库类型");
     }
-    private static void AddParameter(DbCommand command, string name, object? value)
+    /// <summary>可能为 null 且出现在 "@x IS NULL" 中的参数必须给出 type，否则 PostgreSQL 无法推断类型（42P08）。</summary>
+    private static void AddParameter(DbCommand command, string name, object? value, DbType? type = null)
     {
         var parameter = command.CreateParameter();
         parameter.ParameterName = name;
+        if (type is { } dbType) parameter.DbType = dbType;
         parameter.Value = value ?? DBNull.Value;
         command.Parameters.Add(parameter);
     }
