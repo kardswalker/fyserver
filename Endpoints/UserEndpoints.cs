@@ -9,7 +9,7 @@ public static class UserEndpoints
     public static IEndpointRouteBuilder MapUserEndpoints(this IEndpointRouteBuilder app)
     {
         // 2. 配置和基本信息
-        app.MapPost("/session", async (Session session, HttpContext context, UserStoreService users, CodecService codec, ServerOptions options, WebSocketHubService webSockets, ClientServerConfigService clientServerConfig) =>
+        app.MapPost("/session", async (Session session, HttpContext context, UserStoreService users, CodecService codec, ServerOptions options, WebSocketHubService webSockets, ClientServerConfigService clientServerConfig, PlayerTokenService tokens) =>
         {
             string addressHttp = options.GetAddressHttpR();
             User? user;
@@ -37,6 +37,32 @@ public static class UserEndpoints
                     // 用户已存在或其他错误
                     return Results.BadRequest(ex.Message);
                 }
+            }
+
+            if (options.bindDevicePassword)
+            {
+                var accepted = await users.WithUserLockAsync<User>(user.Id, async current =>
+                {
+                    if (string.IsNullOrEmpty(current.DeviceSecretHash))
+                    {
+                        if (!string.IsNullOrEmpty(session.Password))
+                        {
+                            current.DeviceSecretHash = PlayerTokenService.HashSecret(session.Password);
+                            await users.SaveUserAsync(current);
+                        }
+                        return current;
+                    }
+                    return PlayerTokenService.VerifySecret(session.Password, current.DeviceSecretHash) ? current : null!;
+                });
+                if (accepted == null)
+                {
+                    Console.WriteLine($"登录凭据不匹配: id={user.Id}");
+                    return Results.Json(
+                        new BannedResponse(new Error("user_error", "账号凭据不匹配，请联系管理员"), "Forbidden", 403),
+                        FyJsonContext.Default.BannedResponse,
+                        statusCode: 403);
+                }
+                user = accepted;
             }
 
             if (user.Banned && !user.IsBanActive(DateTime.UtcNow))
@@ -131,7 +157,7 @@ public static class UserEndpoints
                 JapanLevelClaimed: 500,
                 JapanXp: 0,
                 Jti: "114514",
-                Jwt: $"{codec.Encode(session.Username, 114)}",
+                Jwt: codec.Encode(tokens.Create(user.UserName), 114),
                 LastCrateClaimedDate: "2025-07-02T11:24:15.567042Z",
                 LastDailyMissionCancel: null,
                 LastDailyMissionRenewal: "2025-07-05T15:21:43.653915Z",
@@ -196,28 +222,21 @@ public static class UserEndpoints
             return Results.Ok(response);
         });
 
-        app.MapGet("/", async (HttpContext context, UserStoreService users, CodecService codec, ServerOptions options) =>
+        app.MapGet("/", async (HttpContext context, UserStoreService users, AuthService auth, ServerOptions options) =>
         {
-            var auth = context.Request.Headers.Authorization.FirstOrDefault();
-            // Console.WriteLine(auth);
-            if (string.IsNullOrEmpty(auth))
-            {
-                auth = "JWT 1939Mother";
-            }
+            const string anonymous = "1939Mother";
+            var header = context.Request.Headers.Authorization.FirstOrDefault();
+            string? userName = null;
+            if (header is { Length: > 4 } && header.StartsWith("JWT ", StringComparison.OrdinalIgnoreCase) &&
+                header[4..] != anonymous)
+                userName = auth.ResolveUserName(header[4..].Trim());
 
-            string userName = "1939Mother";
-            try
-            {
-                userName = codec.Decode(auth["JWT ".Length..], out _);
-            }
-            catch
-            {
-                if (auth is not "JWT 1939Mother")
-                    return Results.BadRequest("Invalid Authorization header");
-            }
+            // 匿名或令牌无效时只下发公共端点配置。
+            if (string.IsNullOrWhiteSpace(userName) || userName == anonymous)
+                return Results.Ok(await BuildConfigResponse(null, options));
 
             User? user = await users.GetByUserNameAsync(userName);
-            if (user == null)
+            if (user == null && !options.strictPlayerAuth)
                 try
                 {
                     user = await users.CreateUserAsync(userName);
@@ -230,14 +249,14 @@ public static class UserEndpoints
                     return Results.BadRequest(ex.Message);
                 }
 
-            return Results.Ok(await BuildConfigResponse(user, codec, options));
+            return Results.Ok(await BuildConfigResponse(user, options));
         });
 
         return app;
     }
 
     /// <summary>构建 GET / 的 Config 响应（原 config.appconfig.getConfigAsync）。</summary>
-    private static Task<Config> BuildConfigResponse(User? user, CodecService codec, ServerOptions options)
+    private static Task<Config> BuildConfigResponse(User? user, ServerOptions options)
     {
         CurrentUser? currentUser = null;
         var userName = user?.UserName ?? "1939Mother";

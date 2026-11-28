@@ -3,6 +3,8 @@
   "listenIp": "0.0.0.0",
   "publicPortHttp": 1145,
   "bancheat": false,
+  "strictPlayerAuth": true,
+  "bindDevicePassword": true,
   "ip": "127.0.0.1",
   "adminApiKey": ""
 }

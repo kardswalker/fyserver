@@ -361,3 +361,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# Local runtime data (admin accounts, database key, player token key)
+/data/
+/faster-log*/

@@ -5,6 +5,7 @@ using fyserver.Models;
 using fyserver.Serialization;
 using fyserver.Services;
 using Microsoft.AspNetCore.Http.Json;
+using Microsoft.AspNetCore.HttpOverrides;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -29,7 +30,8 @@ playerLibrary.InitLibrary("./library/deckCodeIDsTable2.json", "./library/emojiLi
 var storeConfig = new StoreConfigService();
 var redeemCodes = new RedeemCodeService();
 var webSocketHub = new WebSocketHubService();
-var auth = new AuthService(users, codec);
+var playerTokens = new PlayerTokenService();
+var auth = new AuthService(users, codec, playerTokens, serverOptions);
 var matchHistory = new MatchHistoryService(userDatabaseConfiguration);
 try { await matchHistory.InitializeAsync(); }
 catch (Exception ex) { Console.WriteLine($"对局历史数据库初始化失败：{ex.GetBaseException().Message}"); }
@@ -55,6 +57,8 @@ void RegisterSharedServices(IServiceCollection services)
     services.AddSingleton(redeemCodes);
     services.AddSingleton(webSocketHub);
     services.AddSingleton(auth);
+    services.AddSingleton(playerTokens);
+    services.AddSingleton<LoginThrottle>();
     services.AddSingleton(matches);
     services.AddSingleton(matchHistory);
     services.AddSingleton(adminUsers);
@@ -81,6 +85,12 @@ httpBuilder.Services.Configure<JsonOptions>(options =>
 });
 
 var httpApp = httpBuilder.Build();
+
+// 同机反向代理（默认只信任 loopback）传来的真实来源 IP 与协议；必须最先执行。
+httpApp.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
 
 httpApp.UseMiddleware<PathNormalizationMiddleware>();
 
@@ -171,11 +181,7 @@ httpApp.Lifetime.ApplicationStarted.Register(() =>
         Console.ResetColor();
     }
 });
-httpApp.Lifetime.ApplicationStopping.Register(() =>
-{
-    Console.WriteLine("Application stopping. Cleaning up...");
-    fasterKv?.Dispose(); // 仅本地存储模式会创建
-});
+httpApp.Lifetime.ApplicationStopping.Register(() => Console.WriteLine("Application stopping. Cleaning up..."));
 
 Console.ForegroundColor = ConsoleColor.Blue;
 Console.WriteLine("正在启动http服务器");
@@ -184,7 +190,12 @@ if (fasterKv is { } localStore)
     Console.WriteLine(localStore.RecoveredFromCheckpoint ? "本地存储：已从检查点恢复" : "本地存储：全新启动（无可用检查点）");
 Console.ForegroundColor = ConsoleColor.White;
 
-_ = httpApp.RunAsync();
+// StartAsync 让端口占用等启动错误直接终止进程，而不是被丢弃的任务吞掉。
+await httpApp.StartAsync();
 
-// ==================== 控制台命令循环（阻塞主线程） ====================
-Command.StartCommandLoop(users, storeConfig, matches);
+// ==================== 控制台命令循环（后台线程） ====================
+Command.StartCommandLoop(users, storeConfig, matches, httpApp.Lifetime.StopApplication);
+
+// Ctrl+C / SIGTERM（systemctl stop）/ exitall 都从这里返回。
+await httpApp.WaitForShutdownAsync();
+fasterKv?.Dispose(); // 仅本地存储模式会创建；此时请求已处理完毕

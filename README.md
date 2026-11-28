@@ -48,6 +48,13 @@ dotnet run --project fyserver.csproj
 - 启动后控制台按 `C` 进入命令模式：`savedbss`（全量保存）、`savedbfo`（增量保存）、`reloadstore`（重载商店配置）、`clearusers`（清空用户）、`cm`（清空对局）、`exitall`（退出）
 - 后台/无控制台环境下自动进入非交互模式，保持进程存活
 
+## 玩家鉴权
+
+- 登录下发的令牌带服务端签名（密钥在 `data/player-token.key`，有效期 30 天）；卡组与匹配接口只允许本人操作。
+- 首次登录时记录客户端提交密码的哈希，之后必须一致。客户端密码变化导致无法登录时，可调用 `POST /admin/api/users/{id}/reset-device-secret`（需玩家管理权限）。尚未绑定且客户端提交空密码的账号仍可凭用户名登录。
+- 若所用客户端不兼容，可在 `setting.json` 中关闭 `strictPlayerAuth` 或 `bindDevicePassword`（重启生效）。关闭后任何人知道用户名或玩家 ID 即可冒充。
+- 旧版 FyClient 不在卡组与匹配请求中携带认证头，且 `ws` 命令自行用用户名生成认证头，需要关闭 `strictPlayerAuth` 才能使用。
+
 ## 许可证
 
 本项目采用 **MIT License** 授权，完整条款见 [LICENSE](LICENSE)。
@@ -134,6 +141,10 @@ dotnet publish fyserver.csproj -c Release -r win-x64 --self-contained true
 
 **不要把线程池切到 Windows 线程池**：`PublishAot=true` 时 SDK 默认写入 `System.Threading.ThreadPool.UseWindowsThreadPool=true`，而 FASTER 的设备异步写依赖托管线程池的 I/O 完成回调——切过去之后 `TakeFullCheckpointAsync` 永不返回，检查点只会留下 0 字节的 `index-checkpoints/<guid>/ht.dat.0`，表现为改名 / 卡组保存 / 兑换码领取全部挂起、退出时不落盘。`fyserver.csproj` 里已显式固定 `<UseWindowsThreadPool>false</UseWindowsThreadPool>`，请勿删除；托管构建（`dotnet build` / `dotnet run`）同样受这一项影响，因为 `PublishAot` 在构建期就会写进运行时配置。
 
+## Linux 部署
+
+见 [deploy/README.md](deploy/README.md)。
+
 ## 目录结构
 
 ```
@@ -212,7 +223,7 @@ fyserver/
 
 ### 管理接口
 
-> 管理接口已内置账号权限保护：首次设置仅允许从本机完成，之后所有 `/admin/api/*` 写操作都需要对应后台账号权限和登录 Cookie；`X-Admin-Key` 不再绕过权限。仍建议不要将管理接口直接暴露到公网。
+> 管理接口已内置账号权限保护：首次设置仅允许从本机完成，之后所有 `/admin/api/*` 写操作都需要对应后台账号权限和登录 Cookie；`X-Admin-Key` 不再绕过权限。登录按来源 IP 与用户名限速。经反向代理的请求不视为本机请求；代理需发送 `X-Forwarded-For` 与 `X-Forwarded-Proto`（仅信任同机代理）。仍建议不要将管理接口直接暴露到公网。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

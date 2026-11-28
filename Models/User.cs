@@ -79,6 +79,8 @@ public class User
     public List<Medkit> Medkits { get; set; } = new();
     public Dictionary<string, int> Tokens { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string LinkerAccount { get; set; } = "";
+    /// <summary>首次登录绑定的客户端密码哈希（salt.hash）；空表示尚未绑定。</summary>
+    public string DeviceSecretHash { get; set; } = "";
     public int Wins { get; set; }
     public int Stars { get; set; }
     /// <summary>商店直接发放的卡牌数量；键为卡牌名称或客户端 card id。</summary>

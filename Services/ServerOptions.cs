@@ -17,6 +17,10 @@ public class ServerOptions
     public string ip { get; set; } = "127.0.0.1";
     /// <summary>客户端收到的对外 HTTP 协议；HTTPS 通告时 WebSocket 地址自动使用 WSS。</summary>
     public string publicScheme { get; set; } = "http";
+    /// <summary>玩家接口要求服务端签名的令牌，卡组与匹配接口校验本人身份。仅在客户端不兼容时关闭。</summary>
+    public bool strictPlayerAuth { get; set; } = true;
+    /// <summary>首次登录记录客户端密码的哈希，之后同一账号必须提供相同密码。仅在客户端密码会变化时关闭。</summary>
+    public bool bindDevicePassword { get; set; } = true;
     /// <summary>绠＄悊 API 瀵嗛挜锛涗负绌烘椂绠＄悊鎺ュ彛浠呭厑璁?loopback 璁块棶銆?/summary>
     public string adminApiKey { get; set; } = "";
 
@@ -52,6 +56,8 @@ public class ServerOptions
         ip = loaded.ip;
         publicScheme = string.Equals(loaded.publicScheme, "https", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
         bancheat = loaded.bancheat;
+        strictPlayerAuth = loaded.strictPlayerAuth;
+        bindDevicePassword = loaded.bindDevicePassword;
         adminApiKey = loaded.adminApiKey ?? "";
     }
 

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace fyserver.Services;
 
-/// <summary>采集 Windows 整机与 FYServer 进程资源占用，并保存最近一段活动趋势。</summary>
+/// <summary>采集整机（Windows / Linux）与 FYServer 进程资源占用，并保存最近一段活动趋势。</summary>
 public sealed class ServerMetricsService
 {
     public sealed record ActivityPoint(long Timestamp, int Online, int Matches, int Queued);
@@ -52,12 +52,16 @@ public sealed class ServerMetricsService
 
     private void SampleSystemCpu()
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
         var now = Stopwatch.GetTimestamp();
         if (_lastSystemSample != 0 && Stopwatch.GetElapsedTime(_lastSystemSample, now).TotalSeconds < 1)
             return;
         _lastSystemSample = now;
-        if (!GetSystemTimes(out var idle, out var kernel, out var user))
+        ulong idle, kernel, user;
+        var sampled = OperatingSystem.IsWindows()
+            ? GetSystemTimes(out idle, out kernel, out user)
+            : TryReadLinuxCpuTimes(out idle, out kernel, out user);
+        if (!sampled)
         {
             _systemCpuPercent = null;
             _systemCpuReady = false;
@@ -104,8 +108,13 @@ public sealed class ServerMetricsService
             {
                 systemMemoryTotal = (long)memory.TotalPhysical;
                 systemMemoryUsed = (long)(memory.TotalPhysical - memory.AvailablePhysical);
-                systemMemoryPercent = systemMemoryUsed * 100d / systemMemoryTotal;
             }
+            else if (OperatingSystem.IsLinux() && TryReadLinuxMemory(out var total, out var available))
+            {
+                systemMemoryTotal = total;
+                systemMemoryUsed = total - available;
+            }
+            if (systemMemoryTotal > 0) systemMemoryPercent = systemMemoryUsed * 100d / systemMemoryTotal;
 
             var databaseBytes = GetDirectorySize(Path.GetFullPath("./faster-log"));
             long diskTotal = 0;
@@ -134,6 +143,49 @@ public sealed class ServerMetricsService
                 databaseBytes, diskTotal, diskPercent,
                 _systemCpuPercent, systemMemoryUsed, systemMemoryTotal, systemMemoryPercent,
                 diskUsed, diskTotal > 0 ? diskUsed * 100d / diskTotal : null, _activity.ToArray());
+        }
+    }
+
+    /// <summary>
+    /// 读取 /proc/stat 汇总行，口径对齐 GetSystemTimes：idle 含 iowait，kernel 含 idle。
+    /// </summary>
+    private static bool TryReadLinuxCpuTimes(out ulong idle, out ulong kernel, out ulong user)
+    {
+        idle = kernel = user = 0;
+        try
+        {
+            // cpu user nice system idle iowait irq softirq steal ...
+            var fields = File.ReadLines("/proc/stat").First().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 9 || fields[0] != "cpu") return false;
+            var values = fields.Skip(1).Take(8).Select(ulong.Parse).ToArray();
+            idle = values[3] + values[4];
+            kernel = values[2] + values[5] + values[6] + values[7] + idle;
+            user = values[0] + values[1];
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryReadLinuxMemory(out long total, out long available)
+    {
+        total = available = 0;
+        try
+        {
+            foreach (var line in File.ReadLines("/proc/meminfo"))
+            {
+                var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries); // 单位 kB
+                if (fields.Length < 2) continue;
+                if (fields[0] == "MemTotal:") total = long.Parse(fields[1]) * 1024;
+                else if (fields[0] == "MemAvailable:") available = long.Parse(fields[1]) * 1024;
+            }
+            return total > 0 && available > 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return false;
         }
     }
 

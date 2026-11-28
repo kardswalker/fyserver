@@ -76,7 +76,8 @@ public static class AdminApiEndpoints
             return Results.Text(new JsonObject { ["ok"] = true, ["message"] = result.Message }.ToJsonString(), "application/json");
         });
 
-        api.MapPost("/login", async (HttpContext context, AdminAccountService account, AdminAuditLogService audit) =>
+        api.MapPost("/login", async (HttpContext context, AdminAccountService account, AdminAuditLogService audit,
+            LoginThrottle throttle) =>
         {
             var body = await ReadJsonBody(context);
             var username = body?["username"]?.GetValue<string>();
@@ -84,6 +85,13 @@ public static class AdminApiEndpoints
 
             if (!account.IsInitialized)
                 return Results.Text(new JsonObject { ["ok"] = false, ["message"] = "请先完成管理员初始设置" }.ToJsonString(), "application/json", statusCode: 428);
+            var address = context.Connection.RemoteIpAddress?.ToString();
+            if (!throttle.TryBegin(address, username, out var retryAfter))
+            {
+                context.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+                return Results.Text(new JsonObject { ["ok"] = false, ["message"] = $"登录失败次数过多，请在 {(int)Math.Ceiling(retryAfter.TotalMinutes)} 分钟后重试" }.ToJsonString(),
+                    "application/json", statusCode: StatusCodes.Status429TooManyRequests);
+            }
             var actor = account.Authenticate(username, password);
             if (actor == null)
             {
@@ -92,6 +100,7 @@ public static class AdminApiEndpoints
                 return Results.Text(new JsonObject { ["ok"] = false, ["message"] = "用户名或密码不正确" }.ToJsonString(),
                     "application/json", statusCode: StatusCodes.Status401Unauthorized);
             }
+            throttle.RecordSuccess(address, username);
             account.RecordSuccessfulLogin(actor.Id, context.Connection.RemoteIpAddress?.ToString());
             SetSessionCookie(context, account.CreateSession(actor));
             audit.Record(actor.Username, "LOGIN", "/admin/api/login", 200, context.Connection.RemoteIpAddress?.ToString());
@@ -879,6 +888,18 @@ public static class AdminApiEndpoints
         });
         api.MapPost("/users/{id:int}/unban", async (int id, AdminUserService adminUsers) => ToResult(await adminUsers.UnbanAsync(id)));
         api.MapPost("/users/{id:int}/kick", async (int id, string? reason, AdminUserService adminUsers) => ToResult(await adminUsers.KickAsync(id, reason)));
+        // 玩家换设备或客户端凭据变化后清除绑定，下次登录重新绑定。
+        api.MapPost("/users/{id:int}/reset-device-secret", async (int id, UserStoreService users) =>
+        {
+            var found = await users.WithUserLockAsync<User>(id, async user =>
+            {
+                user.DeviceSecretHash = "";
+                await users.SaveUserAsync(user);
+                users.RecordIncremental();
+                return user;
+            });
+            return ToResult(found == null ? (false, "用户不存在") : (true, "已清除登录凭据绑定"));
+        });
         api.MapDelete("/users/{id:int}", async (int id, AdminUserService adminUsers) => ToResult(await adminUsers.DeleteAsync(id)));
 
         // ---------------------------------------------------------- 对局与队列

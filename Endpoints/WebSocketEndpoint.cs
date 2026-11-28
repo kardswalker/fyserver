@@ -13,7 +13,7 @@ public static class WebSocketEndpoint
     private const string AuthorizationScheme = "JWT ";
 
     /// <summary>解析 Authorization 头中的用户名；兼容裸 token 与 "JWT " 前缀两种客户端行为。</summary>
-    private static string? DecodeUserName(string authorization, CodecService codec)
+    private static string? DecodeUserName(string authorization, AuthService auth)
     {
         var candidates = authorization.StartsWith(AuthorizationScheme, StringComparison.Ordinal)
             ? new[] { authorization[AuthorizationScheme.Length..], authorization }
@@ -23,14 +23,8 @@ public static class WebSocketEndpoint
         {
             if (candidate.Length == 0)
                 continue;
-            try
-            {
-                return codec.Decode(candidate, out _);
-            }
-            catch
-            {
-                // 换下一种格式重试
-            }
+            if (auth.ResolveUserName(candidate) is { } userName)
+                return userName;
         }
         return null;
     }
@@ -48,7 +42,7 @@ public static class WebSocketEndpoint
             }
 
             var users = context.RequestServices.GetRequiredService<UserStoreService>();
-            var codec = context.RequestServices.GetRequiredService<CodecService>();
+            var authService = context.RequestServices.GetRequiredService<AuthService>();
             var hub = context.RequestServices.GetRequiredService<WebSocketHubService>();
 
             var webSocket = await context.WebSockets.AcceptWebSocketAsync();
@@ -59,7 +53,7 @@ public static class WebSocketEndpoint
             {
                 try
                 {
-                    var userName = DecodeUserName(auth, codec);
+                    var userName = DecodeUserName(auth, authService);
                     user = userName == null ? null : await users.GetByUserNameAsync(userName);
                     if (user == null)
                         userId = -1; // 未认证用户
@@ -79,7 +73,13 @@ public static class WebSocketEndpoint
             // 未认证连接不进入共享连接表，避免 -1/-2 槽位互相覆盖并使用 WS 协议。
             if (userId <= 0 || user == null)
             {
-                await webSocket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Authentication required", CancellationToken.None);
+                try
+                {
+                    // 对端可能不回关闭握手就断开；限时等待，避免异常和挂起。
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await webSocket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Authentication required", timeout.Token);
+                }
+                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException) { }
                 return;
             }
 
@@ -92,13 +92,15 @@ public static class WebSocketEndpoint
             }
             else
             {
-                await HandleWebSocketAsync(webSocket, userId, hub);
+                using var stopping = CancellationTokenSource.CreateLinkedTokenSource(
+                    context.RequestAborted, app.Lifetime.ApplicationStopping);
+                await HandleWebSocketAsync(webSocket, userId, hub, stopping.Token);
             }
             hub.UnregisterClient(userId, webSocket);
         });
     }
 
-    private static async Task HandleWebSocketAsync(WebSocket webSocket, int clientId, WebSocketHubService hub)
+    private static async Task HandleWebSocketAsync(WebSocket webSocket, int clientId, WebSocketHubService hub, CancellationToken cancellationToken)
     {
         var buffer = new byte[4096];
         try
@@ -110,8 +112,12 @@ public static class WebSocketEndpoint
                 {
                     result = await webSocket.ReceiveAsync(
                         new ArraySegment<byte>(buffer),
-                        CancellationToken.None
+                        cancellationToken
                     );
+                }
+                catch (OperationCanceledException)
+                {
+                    break; // 停机或连接中止
                 }
                 catch (WebSocketException ex)
                 {

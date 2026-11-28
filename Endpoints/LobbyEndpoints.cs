@@ -9,8 +9,9 @@ public static class LobbyEndpoints
     public static IEndpointRouteBuilder MapLobbyEndpoints(this IEndpointRouteBuilder app)
     {
         // 匹配系统（双人匹配/战斗码匹配等）
-        app.MapPost("/lobbyplayers", async (LobbyPlayer lobbyPlayer, UserStoreService users, MatchManagerService matches, MatchHistoryService history, WebSocketHubService webSockets) =>
+        app.MapPost("/lobbyplayers", async (LobbyPlayer lobbyPlayer, HttpContext context, AuthService auth, UserStoreService users, MatchManagerService matches, MatchHistoryService history, WebSocketHubService webSockets) =>
         {
+            if (await auth.RequirePlayerAsync(context, lobbyPlayer.PlayerId) is { } denied) return denied;
             var validation = await ValidateLobbyPlayerAsync(lobbyPlayer, users, webSockets);
             if (validation != null)
                 return validation;
@@ -27,8 +28,9 @@ public static class LobbyEndpoints
             return Results.Text("OK");
         });
 
-        app.MapPost("/singleplayerlobby", async (LobbyPlayer lobbyPlayer, UserStoreService users, MatchManagerService matches, MatchHistoryService history, WebSocketHubService webSockets) =>
+        app.MapPost("/singleplayerlobby", async (LobbyPlayer lobbyPlayer, HttpContext context, AuthService auth, UserStoreService users, MatchManagerService matches, MatchHistoryService history, WebSocketHubService webSockets) =>
         {
+            if (await auth.RequirePlayerAsync(context, lobbyPlayer.PlayerId) is { } denied) return denied;
             var validation = await ValidateLobbyPlayerAsync(lobbyPlayer, users, webSockets);
             if (validation != null)
                 return validation;
@@ -49,15 +51,17 @@ public static class LobbyEndpoints
         // 暴露了模型绑定相关服务的 host（例如注册 Razor Pages 会引入 JSON 输入格式化器）时，
         // 对 DELETE 上的复杂类型做推断会得到 "Body was inferred but the method does not allow
         // inferred body parameters" 并在启动时直接抛异常。
-        app.MapDelete("/lobbyplayers", ([FromBody] LobbyPlayer lobbyPlayer, MatchManagerService matches) =>
+        app.MapDelete("/lobbyplayers", async ([FromBody] LobbyPlayer lobbyPlayer, HttpContext context, AuthService auth, MatchManagerService matches) =>
         {
+            if (await auth.RequirePlayerAsync(context, lobbyPlayer.PlayerId) is { } denied) return denied;
             matches.RemovePlayerFromAllQueues(lobbyPlayer.PlayerId);
             return Results.Ok(new StatusResponseDto(200));
         });
 
         // 兼容：把 PlayerId 放在查询串上的退出请求（DELETE /lobbyplayers?playerId=123）
-        app.MapDelete("/lobbyplayers/leave", ([FromQuery] int playerId, MatchManagerService matches) =>
+        app.MapDelete("/lobbyplayers/leave", async ([FromQuery] int playerId, HttpContext context, AuthService auth, MatchManagerService matches) =>
         {
+            if (await auth.RequirePlayerAsync(context, playerId) is { } denied) return denied;
             matches.RemovePlayerFromAllQueues(playerId);
             return Results.Ok(new StatusResponseDto(200));
         });

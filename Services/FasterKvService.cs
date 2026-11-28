@@ -22,6 +22,11 @@ public class FasterKvService : IDisposable
     private readonly object _sync = new();
     private readonly string _logDirectory;
 
+    // 自上次检查点以来是否有写入；定时器据此决定是否落盘，进程崩溃最多丢失一个周期的数据。
+    private static readonly TimeSpan AutoCheckpointInterval = TimeSpan.FromSeconds(10);
+    private bool _dirty;
+    private readonly Timer _autoCheckpoint;
+
     // 内存索引：key -> JSON。FASTER 在托管 API 下不易全量迭代，
     // 用镜像索引支撑 GetKeysByPrefix/GetAllByPrefix（管理端点使用）。
     private readonly ConcurrentDictionary<string, string> _index = new();
@@ -44,6 +49,23 @@ public class FasterKvService : IDisposable
         RecoveredFromCheckpoint = TryRecover();
 
         _session = _fasterKv.NewSession(new SimpleFunctions<string, string, Empty>());
+        _autoCheckpoint = new Timer(_ => CheckpointIfDirty(), null, AutoCheckpointInterval, AutoCheckpointInterval);
+    }
+
+    private void CheckpointIfDirty()
+    {
+        // 上一轮还没结束或正在读写时直接跳过，避免定时器回调堆积。
+        if (!Monitor.TryEnter(_sync)) return;
+        try
+        {
+            if (_disposed || !_dirty) return;
+            Checkpoint(CheckpointType.FoldOver);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"自动保存检查点失败：{ex.GetBaseException().Message}");
+        }
+        finally { Monitor.Exit(_sync); }
     }
 
     /// <summary>按当前存储目录构建一个全新的 FasterKV 实例（不创建 session）。</summary>
@@ -88,6 +110,7 @@ public class FasterKvService : IDisposable
             _session.Upsert(ref key, ref jsonString);
             _session.CompletePending(true);
             _index[key] = jsonString;
+            _dirty = true;
             if (_verboseLogging)
                 Console.WriteLine($"Put: key={key}, size={jsonString.Length} bytes");
         }
@@ -127,6 +150,7 @@ public class FasterKvService : IDisposable
             _session.Delete(ref key);
             _session.CompletePending(true);
             _index.TryRemove(key, out _);
+            _dirty = true;
             if (_verboseLogging)
                 Console.WriteLine($"Delete: key={key}");
         }
@@ -212,6 +236,7 @@ public class FasterKvService : IDisposable
             }
 
             _session.CompletePending(true);
+            _dirty = true;
 
             if (_verboseLogging)
             {
@@ -229,6 +254,7 @@ public class FasterKvService : IDisposable
         {
             _fasterKv.TakeFullCheckpointAsync(_checkpointType).GetAwaiter().GetResult();
             _session.CompletePending(true);
+            _dirty = false;
             if (_verboseLogging)
                 Console.WriteLine("FasterKvService: CompletePending called for checkpoint.");
         }
@@ -240,6 +266,7 @@ public class FasterKvService : IDisposable
         {
             _fasterKv.TakeFullCheckpointAsync(checkpointType).GetAwaiter().GetResult();
             _session.CompletePending(true);
+            _dirty = false;
             if (_verboseLogging)
                 Console.WriteLine($"FasterKvService: CompletePending called for checkpoint (type={checkpointType}).");
         }
@@ -275,9 +302,21 @@ public class FasterKvService : IDisposable
         catch (Exception ex)
         {
             Console.WriteLine($"未找到可用的存储检查点，按全新存储启动：{ex.GetBaseException().Message}");
+            PreserveUnrecoverableData();
             RecreateStore();
             return false;
         }
+    }
+
+    /// <summary>恢复失败时若目录里有旧检查点，改名留存供人工抢救，而不是随重建一起删除。</summary>
+    private void PreserveUnrecoverableData()
+    {
+        var checkpoints = Path.Combine(_logDirectory, "cpr-checkpoints");
+        if (!Directory.Exists(checkpoints) || !Directory.EnumerateFileSystemEntries(checkpoints).Any()) return;
+        _fasterKv.Dispose();
+        var backup = $"{_logDirectory.TrimEnd('/', '\\')}.unrecovered-{DateTime.UtcNow:yyyyMMddHHmmss}";
+        Directory.Move(_logDirectory, backup); // 改名失败时抛出并终止启动，避免丢数据
+        Console.WriteLine($"旧存储已保留到 {backup}");
     }
 
     private void RebuildIndex()
@@ -316,21 +355,25 @@ public class FasterKvService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
-        _disposed = true;
+        _autoCheckpoint.Dispose();
+        lock (_sync)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
 
-        // 退出前无条件落盘。此前依赖 ./YCDR 标志决定是否保存，导致全新安装
-        // 第一次关服不写盘、重启后所有账户丢失。
-        try
-        {
-            Checkpoint(CheckpointType.FoldOver);
+            // 退出前无条件落盘。此前依赖 ./YCDR 标志决定是否保存，导致全新安装
+            // 第一次关服不写盘、重启后所有账户丢失。
+            try
+            {
+                Checkpoint(CheckpointType.FoldOver);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"退出前保存检查点失败：{ex.GetBaseException().Message}");
+            }
+            _session?.Dispose();
+            _fasterKv?.Dispose();
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"退出前保存检查点失败：{ex.GetBaseException().Message}");
-        }
-        _session?.Dispose();
-        _fasterKv?.Dispose();
     }
 }
