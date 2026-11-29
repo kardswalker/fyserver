@@ -37,9 +37,11 @@ var matchHistory = new MatchHistoryService(userDatabaseConfiguration);
 try { await matchHistory.InitializeAsync(); }
 catch (Exception ex) { Console.WriteLine($"对局历史数据库初始化失败：{ex.GetBaseException().Message}"); }
 var matches = new MatchManagerService(users, playerLibrary, codec, serverOptions, matchHistory);
+var friends = new FriendService(userDatabaseConfiguration);
+webSocketHub.CanChat = (from, to) => friends.AreFriendsAsync(from, to);
 
 // ==================== 后台（静态页 /admin-ui 的数据层）服务 ====================
-var adminUsers = new AdminUserService(users, webSocketHub);
+var adminUsers = new AdminUserService(users, webSocketHub, friends);
 var frontpage = new FrontpageConfigService();
 var contentEntries = new ContentEntriesService();
 var serverMetrics = new ServerMetricsService();
@@ -62,6 +64,8 @@ void RegisterSharedServices(IServiceCollection services)
     services.AddSingleton<LoginThrottle>();
     services.AddSingleton(matches);
     services.AddSingleton(matchHistory);
+    services.AddSingleton(friends);
+    services.AddSingleton<ChallengeService>();
     services.AddSingleton(adminUsers);
     services.AddSingleton(frontpage);
     services.AddSingleton(contentEntries);
@@ -133,6 +137,8 @@ httpApp.MapDeckEndpoints();
 httpApp.MapLobbyEndpoints();
 httpApp.MapMatchEndpoints();
 httpApp.MapMatchHistoryEndpoints();
+httpApp.MapFriendEndpoints();
+httpApp.MapSpectateEndpoints();
 httpApp.MapAdminApiEndpoints();
 // 后台入口别名：/admin-ui/ → index.html、/admin-ui/login → login.html
 httpApp.UseMiddleware<AdminUiEntryMiddleware>();

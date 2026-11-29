@@ -23,6 +23,8 @@ public sealed class MatchHistoryDocument
 {
     public MatchHistorySummary Summary { get; set; } = null!;
     public MatchStartingInfo? StartingInfo { get; set; }
+    public MulliganResult? MulliganLeft { get; set; }
+    public MulliganResult? MulliganRight { get; set; }
     public List<MatchAction> Actions { get; set; } = [];
 }
 

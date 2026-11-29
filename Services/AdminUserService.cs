@@ -6,7 +6,7 @@ namespace fyserver.Services;
 /// 后台用户管理操作。统一走与 /admin/users/* API 相同的封禁/踢出/删除流程，
 /// 保证后台页面与 HTTP API 行为一致（封禁与踢出都会向 WebSocket 发送 disconnect 并关闭连接）。
 /// </summary>
-public class AdminUserService(UserStoreService users, WebSocketHubService webSockets)
+public class AdminUserService(UserStoreService users, WebSocketHubService webSockets, FriendService friends)
 {
     public Task<List<User>> ListAsync() => users.GetAllUsersAsync();
 
@@ -68,6 +68,7 @@ public class AdminUserService(UserStoreService users, WebSocketHubService webSoc
             return (false, $"用户 {userId} 不存在");
 
         await webSockets.DisconnectAsync(userId, "该账户已被删除");
+        await friends.RemoveAllAsync(userId);
         await users.DeleteUserAsync(userId);
         return (true, $"已删除 {user.UserName}（{userId}）");
     }

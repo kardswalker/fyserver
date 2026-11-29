@@ -40,11 +40,6 @@ public record Entitlement(
     string Name
 );
 
-public record FriendsReponse(
-    List<int> Friends,
-    List<int> PreviousOpponents
-);
-
 // Config records
 public record CurrentUser(
     int ClientId,
@@ -110,6 +105,17 @@ public record ItemsResponse(
 
 // WebSocket messages as records
 /// <summary>WebSocket 消息。MatchId 用 JsonElement 宽容接收（客户端可能发数字/字符串/缺失）。</summary>
+/// <summary>好友对战邀请在 WebSocket context 字段中的内容（序列化为 snake_case）。</summary>
+public record ChallengeNotification(
+    int Id,
+    int FromPlayerId,
+    string Notification,
+    [property: System.Text.Json.Serialization.JsonPropertyName("int_1")] int Int1,
+    [property: System.Text.Json.Serialization.JsonPropertyName("int_2")] int Int2,
+    [property: System.Text.Json.Serialization.JsonPropertyName("str_1")] string Str1,
+    [property: System.Text.Json.Serialization.JsonPropertyName("str_2")] string Str2
+);
+
 public record WebSocketMessage(
     string Timestamp,
     string? Context = "",

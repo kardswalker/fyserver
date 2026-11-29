@@ -100,7 +100,8 @@ MIT 是宽松的开源许可：允许使用、修改、分发、**商业使用**
 ### 暂未实现功能：
 - [ ] 排行榜
 - [ ] 成就系统
-- [ ] 好友系统
+- [x] 好友系统（申请、在线状态、聊天转发、好友对战）
+- [x] 观战与回放
 - [ ] 军需箱
 - [x] 清理对局（管理后台）
 - [ ] 更多物件
@@ -184,11 +185,15 @@ fyserver/
 | `GET` | `/players/{id}/resources` | 获取玩家金币、钻石和尘 |
 | `GET` | `/players/{id}/packs` | 获取玩家卡包 |
 | `PUT` | `/players/{id}` | 修改玩家公开昵称 |
-| `POST` | `/players/{id}/friends` | 兼容旧客户端的首次命名请求 |
 | `GET` | `/entitlements/{id}` | 获取玩家权益 |
-| `GET` | `/{a}/players/{player_id}/friends` | 获取好友与历史对手 |
+| `GET` | `/players/{id}/friends?action=player-friends` | 好友列表（含待处理申请）与最近对手 |
+| `GET` | `/players/{id}/friends?friend_id=...&action=get-status` | 单个玩家的好友关系与状态 |
+| `POST` | `/players/{id}/friends` | 发送好友申请（`friend_id`，或 `friend_name` + `friend_tag`）；对方已申请时直接成为好友 |
+| `PATCH` / `PUT` | `/players/{id}/friends` | 同意申请（`status: "accepted"`），其他 `status` 视为拒绝 |
+| `DELETE` | `/players/{id}/friends` | 删除好友、拒绝或撤回申请（`friend_id`） |
 | `PUT` / `DELETE` | `/players/{id}/heartbeat` | 玩家心跳 |
-| `PUT` / `DELETE` | `/players/notifications/{id}` | 玩家通知状态 |
+| `POST` | `/players/notifications/{id}` | 好友对战邀请：发起、接受、拒绝、撤回（60 秒过期） |
+| `GET` / `PUT` / `DELETE` | `/players/notifications/{id}` | 玩家通知状态 |
 | `GET` | `/players/{id}/library` | 获取玩家卡牌库（仅含后台启用的 cardset） |
 | `GET` | `/players/{id}/librarynew` | 获取玩家卡牌库（新客户端兼容路径） |
 | `GET` | `/items/{id}` | 获取玩家物品与装备 |
@@ -209,12 +214,13 @@ fyserver/
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `POST` | `/lobbyplayers` | 加入多人/战斗码匹配 |
+| `POST` | `/lobbyplayers` | 加入多人/战斗码匹配；`extra_data` 以 `challenge:好友ID` 开头时进行好友对战 |
 | `POST` | `/singleplayerlobby` | 加入单人匹配 |
 | `DELETE` | `/lobbyplayers` | 退出匹配队列 |
 | `GET` | `/matches/v2` | 获取当前对局与起始数据 |
 | `GET` | `/matches/v2/reconnect` | 获取断线重连数据 |
 | `PUT` | `/matches/v2/replay` | 按 `match_id` 与 `pov_side` 载入已保存对局回放 |
+| `PUT` / `POST` | `/matches/v2/spectate` | 游戏客户端观战（开始与轮询） |
 | `GET` | `/matches/v2/{id}` | 获取对局运行状态 |
 | `PUT` | `/matches/v2/{id}/` | 提交对局状态动作 |
 | `POST` / `PUT` | `/matches/v2/{id}/actions` | 获取或提交编码后的对局动作 |
@@ -272,7 +278,7 @@ fyserver/
 
 ## 对局观战与回放
 
-对局起始信息、已接受的动作和结束结果会写入配置的玩家数据库。MySQL/PostgreSQL 模式使用 `fy_match_history` 与 `fy_match_events` 表；本地 FASTER 模式使用 `data/match-history/` 下的原子 JSON 文档。PostgreSQL 模式启动或首次配置数据库时会自动创建表和索引。对局 ID 会同时避开仍在运行的对局和已归档历史 ID。
+对局起始信息、已接受的动作和结束结果会写入配置的玩家数据库。MySQL/PostgreSQL 模式使用 `fy_match_history` 与 `fy_match_events` 表（好友关系在 `fy_friends` 表，本地模式为 `data/friends.json`）；本地 FASTER 模式使用 `data/match-history/` 下的原子 JSON 文档。PostgreSQL 模式启动或首次配置数据库时会自动创建表和索引。对局 ID 会同时避开仍在运行的对局和已归档历史 ID。
 
 对局 ID 为随机六位数字（100000–999998），创建时检查运行中对局和已持久化历史记录以避免复用；它不是递增序号。后台“对局监控”页只显示实时对局与匹配队列；“对局管理”页可按状态、玩家名称或 ID 筛选和分页浏览持久化对局，查看开局快照及分页动作，并删除单条已结束/已中止记录。FASTER 本地玩家库模式同样支持观战与回放：实时观战从运行时对局读取，回放快照/动作从 `data/match-history/` 读取。
 
@@ -284,7 +290,15 @@ fyserver/
 | `GET` | `/admin/api/matches/history/{id}/actions?afterActionId=0&limit=250` | 按游标读取已持久化动作 |
 | `DELETE` | `/admin/api/matches/history/{id}` | 删除一条历史记录及其全部动作（需要对局管理权限） |
 
-只读数据接口默认开放，供游戏端观战及未来官网使用：
+### 游戏内观战
+
+客户端调用 `/matches/v2/spectate`，只有**目标玩家的好友**或后台授予了 `spectator` 角色的账号可以观战，且不能观看自己参与的对局。客户端的观战入口可能还要求观战者拥有 `spectator` 角色。双方完成调度后才能进入；此前以及目标不在对局中时返回 `{}`，客户端显示等待。观战者能看到双方手牌与牌库。
+
+回放与观战返回双方的调度结果；本功能上线前归档的对局没有调度数据。
+
+### 只读数据接口
+
+以下接口无需登录，供未来官网使用：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -331,7 +345,7 @@ fyserver/
 
 ## WebSocket
 
-WebSocket 与 HTTP 共用 `setting.json` 的 `portHttp` 端口：任意路径上的 WebSocket 升级请求都由同一管线处理（客户端配置中的 `websocketurl` 为 `ws://<ip>:<portHttp>/`，登录响应里由服务端下发）。支持 `ping`、`touchcard`、`emoji`、`notification` 通道；服务器主动踢出或封禁时发送 `channel: "disconnect"`，随后以 `PolicyViolation` 关闭连接。
+WebSocket 与 HTTP 共用 `setting.json` 的 `portHttp` 端口：任意路径上的 WebSocket 升级请求都由同一管线处理（客户端配置中的 `websocketurl` 为 `ws://<ip>:<portHttp>/`，登录响应里由服务端下发）。支持 `ping`、`touchcard`、`emoji`、`notification`、`chat`（仅好友之间）通道；好友上下线或好友关系变化时推送 `refresh_friends`；服务器主动踢出或封禁时发送 `channel: "disconnect"`，随后以 `PolicyViolation` 关闭连接。
 
 ## 相关项目
 

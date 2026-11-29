@@ -35,6 +35,8 @@ public class MatchManagerService
     public List<LobbyPlayer> WaitingPlayersBrawl { get; } = [];
     public ConcurrentDictionary<string, List<LobbyPlayer>> BattleCodePlayers { get; } = new();
     public ConcurrentDictionary<int, MatchInfo> MatchedPairs { get; } = new();
+    /// <summary>已进入大厅、等待指定好友加入的玩家。</summary>
+    private readonly List<(LobbyPlayer Player, int TargetId)> _waitingChallengers = [];
 
     // 匹配队列为普通 List，用锁保护并发入队/出队
     private readonly object _queueLock = new();
@@ -53,6 +55,7 @@ public class MatchManagerService
             WaitingPlayersUnranked.RemoveAll(p => p.PlayerId == playerId);
             WaitingPlayersDraft.RemoveAll(p => p.PlayerId == playerId);
             WaitingPlayersBrawl.RemoveAll(p => p.PlayerId == playerId);
+            _waitingChallengers.RemoveAll(p => p.Player.PlayerId == playerId);
             foreach (var code in BattleCodePlayers.Keys)
             {
                 BattleCodePlayers[code].RemoveAll(p => p.PlayerId == playerId);
@@ -126,8 +129,23 @@ public class MatchManagerService
 
         Console.WriteLine(exData);
 
+        // 好友对战：双方都声明挑战对方后开局，左右随机
+        if (TryGetChallengeTarget(lobbyPlayer, out var targetId))
+        {
+            var index = _waitingChallengers.FindIndex(p => p.Player.PlayerId == targetId && p.TargetId == lobbyPlayer.PlayerId);
+            if (index < 0)
+            {
+                _waitingChallengers.Add((lobbyPlayer, targetId));
+                return;
+            }
+            var other = _waitingChallengers[index].Player;
+            _waitingChallengers.RemoveAt(index);
+            var (first, second) = Random.Shared.Next(2) == 0 ? (other, lobbyPlayer) : (lobbyPlayer, other);
+            var matchId = GenerateMatchId();
+            MatchedPairs[matchId] = new MatchInfo(matchId, first, second, "challenge");
+        }
         // 对战码匹配
-        if (exData.StartsWith("battle_code:", StringComparison.Ordinal))
+        else if (exData.StartsWith("battle_code:", StringComparison.Ordinal))
         {
             var code = exData["battle_code:".Length..];
             if (!BattleCodePlayers.ContainsKey(code))
@@ -231,6 +249,26 @@ public class MatchManagerService
             }
         }
     }
+
+    /// <summary>解析 extra_data 开头的 "challenge:对方ID"（后面可能带其他开关）。</summary>
+    public static bool TryGetChallengeTarget(LobbyPlayer lobbyPlayer, out int targetId)
+    {
+        targetId = 0;
+        if (lobbyPlayer.ExtraData.ValueKind != JsonValueKind.String) return false;
+        var first = lobbyPlayer.ExtraData.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        return first != null && first.StartsWith("challenge:", StringComparison.Ordinal) &&
+               int.TryParse(first["challenge:".Length..], out targetId) && targetId > 0;
+    }
+
+    /// <summary>从好友对战等待列表移除（玩家断线时调用）。</summary>
+    public void RemoveWaitingChallenger(int playerId)
+    {
+        lock (_queueLock) _waitingChallengers.RemoveAll(p => p.Player.PlayerId == playerId);
+    }
+
+    /// <summary>玩家正在进行中的真人对局。只读查询，不清理任何状态。</summary>
+    public MatchInfo? FindOngoingMatch(int userId) => MatchedPairs.Values.FirstOrDefault(m =>
+        m.HasPlayer(userId) && !IsSoloMatch(m) && string.IsNullOrEmpty(m.WinnerSide) && !HasPlayerEndedMatch(m, userId));
 
     /// <summary>查找玩家当前未结束的对局；顺带清理已满足移除条件的残留对局。</summary>
     public MatchInfo? GetActiveMatchForUser(int userId)
@@ -513,6 +551,7 @@ public class MatchManagerService
             if (match.Ex.StartsWith("battle_code", StringComparison.Ordinal)) matchType = "code";
             else if (match.Ex == "brawl") matchType = "brawl";
             else if (match.Ex == "draft") matchType = "draft";
+            else if (match.Ex == "challenge") matchType = "challenge";
             else if (match.Ex == "training" || match.Ex == "pw") matchType = "training";
 
             // 构建MatchStartingInfo

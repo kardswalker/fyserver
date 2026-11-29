@@ -526,6 +526,8 @@ public sealed class MatchHistoryService(UserDatabaseConfigurationService databas
         {
             Summary = document.Summary,
             StartingInfo = document.StartingInfo,
+            MulliganLeft = document.MulliganLeft,
+            MulliganRight = document.MulliganRight,
             Actions = []
         }, FyJsonContext.Default.MatchHistoryDocument);
         await using var connection = CreateConnection(settings);
@@ -591,6 +593,8 @@ public sealed class MatchHistoryService(UserDatabaseConfigurationService databas
     {
         Summary = ToSummary(match, match.StartedAtUtc ?? DateTime.UtcNow),
         StartingInfo = startingInfo,
+        MulliganLeft = match.MulliganLeft,
+        MulliganRight = match.MulliganRight,
         Actions = match.SnapshotActions()
     };
 
@@ -638,7 +642,7 @@ public sealed class MatchHistoryService(UserDatabaseConfigurationService databas
         try { await action(); } finally { gate.Release(); }
     }
 
-    private static DbConnection CreateConnection(UserDatabaseSettings settings)
+    internal static DbConnection CreateConnection(UserDatabaseSettings settings)
     {
         if (settings.Provider == "postgresql")
         {
@@ -653,7 +657,7 @@ public sealed class MatchHistoryService(UserDatabaseConfigurationService databas
         throw new InvalidOperationException("不支持的对局历史数据库类型");
     }
     /// <summary>可能为 null 且出现在 "@x IS NULL" 中的参数必须给出 type，否则 PostgreSQL 无法推断类型（42P08）。</summary>
-    private static void AddParameter(DbCommand command, string name, object? value, DbType? type = null)
+    internal static void AddParameter(DbCommand command, string name, object? value, DbType? type = null)
     {
         var parameter = command.CreateParameter();
         parameter.ParameterName = name;

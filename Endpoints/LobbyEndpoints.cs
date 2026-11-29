@@ -9,12 +9,15 @@ public static class LobbyEndpoints
     public static IEndpointRouteBuilder MapLobbyEndpoints(this IEndpointRouteBuilder app)
     {
         // 匹配系统（双人匹配/战斗码匹配等）
-        app.MapPost("/lobbyplayers", async (LobbyPlayer lobbyPlayer, HttpContext context, AuthService auth, UserStoreService users, MatchManagerService matches, MatchHistoryService history, WebSocketHubService webSockets) =>
+        app.MapPost("/lobbyplayers", async (LobbyPlayer lobbyPlayer, HttpContext context, AuthService auth, UserStoreService users, MatchManagerService matches, MatchHistoryService history, WebSocketHubService webSockets, FriendService friends) =>
         {
             if (await auth.RequirePlayerAsync(context, lobbyPlayer.PlayerId) is { } denied) return denied;
             var validation = await ValidateLobbyPlayerAsync(lobbyPlayer, users, webSockets);
             if (validation != null)
                 return validation;
+            if (MatchManagerService.TryGetChallengeTarget(lobbyPlayer, out var targetId) &&
+                !await friends.AreFriendsAsync(lobbyPlayer.PlayerId, targetId, context.RequestAborted))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
 
             var abandoned = matches.GetActiveMatchForUser(lobbyPlayer.PlayerId);
             if (abandoned != null)

@@ -94,10 +94,35 @@ public static class WebSocketEndpoint
             {
                 using var stopping = CancellationTokenSource.CreateLinkedTokenSource(
                     context.RequestAborted, app.Lifetime.ApplicationStopping);
+                await NotifyFriendsAsync(context.RequestServices, userId);
                 await HandleWebSocketAsync(webSocket, userId, hub, stopping.Token);
             }
             hub.UnregisterClient(userId, webSocket);
+            // 被同一账号的新连接替换时玩家仍在线，不做离线清理。
+            if (!hub.TryGetClient(userId, out _))
+            {
+                context.RequestServices.GetRequiredService<ChallengeService>().CancelFor(userId);
+                context.RequestServices.GetRequiredService<MatchManagerService>().RemoveWaitingChallenger(userId);
+                if (!app.Lifetime.ApplicationStopping.IsCancellationRequested)
+                    await NotifyFriendsAsync(context.RequestServices, userId);
+            }
         });
+    }
+
+    /// <summary>在线状态变化时让好友刷新列表；失败不影响连接本身。</summary>
+    private static async Task NotifyFriendsAsync(IServiceProvider services, int userId)
+    {
+        try
+        {
+            var hub = services.GetRequiredService<WebSocketHubService>();
+            foreach (var link in await services.GetRequiredService<FriendService>().ListAsync(userId))
+                if (link.Accepted)
+                    await hub.SendRefreshFriendsAsync(link.Other(userId), userId);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"通知好友在线状态失败 [{userId}]: {ex.GetBaseException().Message}");
+        }
     }
 
     private static async Task HandleWebSocketAsync(WebSocket webSocket, int clientId, WebSocketHubService hub, CancellationToken cancellationToken)

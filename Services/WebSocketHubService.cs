@@ -21,6 +21,18 @@ public class WebSocketHubService
     private readonly ConcurrentDictionary<int, ClientConnection> _usersById = new();
     private readonly ConcurrentDictionary<int, SemaphoreSlim> _userGates = new();
 
+    /// <summary>判断聊天消息能否从发送者投递给接收者；未设置时不转发聊天。</summary>
+    public Func<int, int, Task<bool>>? CanChat { get; set; }
+
+    /// <summary>通知玩家刷新好友列表。</summary>
+    public Task<bool> SendRefreshFriendsAsync(int userId, int fromUserId) => SendToUserAsync(userId, new WebSocketMessage(
+        Message: "refresh_friends",
+        Channel: "refresh_friends",
+        Context: null,
+        Timestamp: DateTime.UtcNow.ToString("o"),
+        Sender: fromUserId.ToString(),
+        Receiver: null));
+
     private SemaphoreSlim GetUserGate(int userId) => _userGates.GetOrAdd(userId, static _ => new SemaphoreSlim(1, 1));
 
     /// <summary>注册连接；同一用户的新连接会替换并主动关闭旧连接。</summary>
@@ -178,6 +190,20 @@ public class WebSocketHubService
                     }
                     break;
 
+                case "chat":
+                    if (int.TryParse(msg.Receiver, out var chatTarget) && CanChat != null &&
+                        await CanChat(clientId, chatTarget))
+                    {
+                        await SendToUserAsync(chatTarget, new WebSocketMessage(
+                            Message: msg.Message,
+                            Channel: "chat",
+                            Context: msg.Context,
+                            Timestamp: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(),
+                            Sender: clientId.ToString(),
+                            Receiver: msg.Receiver));
+                    }
+                    break;
+
                 case "notification":
                     if (int.TryParse(msg.Receiver, out var notificationTarget))
                     {
@@ -202,7 +228,7 @@ public class WebSocketHubService
         }
     }
 
-    private async Task<bool> SendToUserAsync(int userId, WebSocketMessage message)
+    public async Task<bool> SendToUserAsync(int userId, WebSocketMessage message)
     {
         if (!_usersById.TryGetValue(userId, out var connection))
             return false;

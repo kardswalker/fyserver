@@ -28,48 +28,23 @@ public static class MatchEndpoints
             if (record?.Summary.Status != "completed" || record.StartingInfo == null)
                 return Results.NotFound($"Replay with ID {matchId} not found");
 
-            var actions = new List<MatchAction>();
-            var cursor = 0;
-            while (true)
-            {
-                var page = await history.GetActionsAsync(matchId, cursor, 1000, context.RequestAborted);
-                if (page == null) return Results.NotFound($"Replay with ID {matchId} not found");
-                actions.AddRange(page.Actions);
-                if (!page.HasMore) break;
-                if (page.NextActionId <= cursor)
-                    return Results.Problem("Stored replay actions have an invalid cursor", statusCode: 500);
-                cursor = page.NextActionId;
-            }
+            var actions = await MatchViewBuilder.LoadActionsAsync(history, matchId, 0, context.RequestAborted);
+            if (actions == null) return Results.NotFound($"Replay with ID {matchId} not found");
 
             var starting = record.StartingInfo.MatchAndStartingData;
             var selectedPlayerId = side == "left" ? starting.StartingData.PlayerIdLeft : starting.StartingData.PlayerIdRight;
             var replayUrl = $"{options.GetAddressHttpR()}/replays/{matchId}";
-            var replayActionsUrl = $"{replayUrl}/actions";
-            var replay = new MatchReconnect
+            var replay = MatchViewBuilder.BuildFinished(record, actions, codec, selectedPlayerId);
+            replay.Match = replay.Match with
             {
-                Actions = actions.OrderBy(x => x.ActionId).Select(x => codec.Encode(x)).ToArray(),
-                LocalSubactions = record.StartingInfo.LocalSubactions,
-                Match = starting.Match with
-                {
-                    ActionPlayerId = selectedPlayerId,
-                    ActionSide = side,
-                    Actions = [],
-                    ActionsUrl = replayActionsUrl,
-                    CurrentActionId = 0,
-                    CurrentTurn = 1,
-                    MatchId = matchId,
-                    MatchUrl = replayUrl,
-                    // Replay clients reject a live-match status; this payload represents an ended match.
-                    Status = GameConstants.Finished,
-                    WinnerId = record.Summary.WinnerSide == "left" ? record.Summary.LeftPlayerId :
-                        record.Summary.WinnerSide == "right" ? record.Summary.RightPlayerId : 0,
-                    WinnerSide = record.Summary.WinnerSide ?? ""
-                },
-                SameTurn = false,
-                StartingData = starting.StartingData,
-                TimeSinceStartOfTurn = -1,
-                WaitingForSitNGoMatch = false
+                ActionSide = side,
+                ActionsUrl = $"{replayUrl}/actions",
+                CurrentActionId = 0,
+                CurrentTurn = 1,
+                MatchId = matchId,
+                MatchUrl = replayUrl
             };
+            // Replay clients reject a live-match status; BuildFinished reports an ended match.
             return Results.Json(replay, FyJsonContext.Default.MatchReconnect);
         });
 
@@ -319,7 +294,7 @@ public static class MatchEndpoints
 
         // 调度阶段
         app.MapPost("/matches/v2/{id}/mulligan", async (int id, MulliganCards mulliganCards, HttpContext context,
-            AuthService auth, MatchManagerService matches) =>
+            AuthService auth, MatchManagerService matches, MatchHistoryService history) =>
         {
             var user = await auth.GetUserFromAuthAsync(context);
             if (user == null)
@@ -385,6 +360,10 @@ public static class MatchEndpoints
                 match.MulliganLeft = snapshot;
             else
                 match.MulliganRight = snapshot;
+
+            // 回放需要调度结果才能还原起手牌。
+            if (match.MatchStartingInfo is { } startingInfo)
+                await history.SaveSnapshotAsync(match, startingInfo, context.RequestAborted);
 
             return Results.Ok(result);
         });
