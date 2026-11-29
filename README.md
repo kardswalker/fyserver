@@ -189,7 +189,7 @@ fyserver/
 | `GET` | `/{a}/players/{player_id}/friends` | 获取好友与历史对手 |
 | `PUT` / `DELETE` | `/players/{id}/heartbeat` | 玩家心跳 |
 | `PUT` / `DELETE` | `/players/notifications/{id}` | 玩家通知状态 |
-| `GET` | `/players/{id}/library` | 获取玩家卡牌库 |
+| `GET` | `/players/{id}/library` | 获取玩家卡牌库（仅含后台启用的 cardset） |
 | `GET` | `/players/{id}/librarynew` | 获取玩家卡牌库（新客户端兼容路径） |
 | `GET` | `/items/{id}` | 获取玩家物品与装备 |
 | `POST` | `/items/{id}` | 装备物品 |
@@ -260,6 +260,7 @@ fyserver/
 | `POST` | `/admin/api/matches/{id}/remove` | 强制移除一条对局 |
 | `POST` | `/admin/api/queues/clear` | 清空全部匹配队列 |
 | `POST` | `/admin/api/store/reload` | 热重载 `config/store.json` |
+| `GET` / `PUT` | `/admin/api/library/cardsets` | 查看或设置卡牌库启用的 cardset（写入需要内容权限） |
 | `GET` | `/admin/api/content/{frontpage\|skirmish\|knockout}` | 内容条目列表 |
 | `GET` | `/admin/api/content/{kind}/{id}` | 读取单条（含完整 JSON） |
 | `POST` | `/admin/api/content/{kind}` | 新增条目（body: `name` / `startDate` / `endDate` / `raw`） |
@@ -310,6 +311,7 @@ fyserver/
 | `/admin-ui/users.html` | 用户管理：搜索（ID / 用户名 / 昵称）、封禁 / 解封 / 踢下线 / 删除、用户详情与卡组；详情显示登录 IP、设备及近期对局 |
 | `/admin-ui/matches.html` | 对局与匹配：进行中的真人对局、各队列等待玩家、移除对局 / 清空队列 |
 | `/admin-ui/content.html` | 内容配置：首页公告（**带游戏内 SVG 实时预览**）、乱斗、淘汰赛，JSON 编辑 + 校验 + `.bak` 备份 |
+| `/admin-ui/library.html` | 卡牌库：按 cardset 启用或关闭下发给玩家的卡牌，保存在 `config/library.json`；cardset 数据来自 `library/cards.json`（由 KardsCardExtractor 生成，游戏更新后需替换） |
 | `/admin-ui/server-config.html` | 管理客户端 `server_options`，支持镜像注释、配置项筛选、左侧编辑/删除、新增和逐项启用/关闭（关闭不删除值） |
 | `/admin-ui/server-config-edit.html` | 独立的服务器配置新增 / 编辑页，按 `string`、`int`、`double`、`json` 校验并保存；镜像项和自定义项都可编辑注释 |
 | `/admin-ui/system-settings.html` | 系统设置：监听 IP / 端口、客户端对外 IP / 域名及端口；显示待重启差异 |

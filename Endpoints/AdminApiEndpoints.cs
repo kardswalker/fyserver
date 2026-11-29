@@ -240,6 +240,30 @@ public static class AdminApiEndpoints
             return Results.Text(new JsonObject { ["ok"] = true, ["message"] = "商店配置已重新加载（config/store.json）" }.ToJsonString(), "application/json");
         });
 
+        // ---------------------------------------------------------- 卡牌库（按 cardset 启用）
+        api.MapGet("/library/cardsets", (PlayerLibraryService library) =>
+        {
+            var sets = new JsonArray(library.CardSets().Select(set => (JsonNode?)new JsonObject
+            {
+                ["name"] = set.Name, ["cards"] = set.Cards,
+                ["headquarters"] = set.Headquarters, ["enabled"] = set.Enabled
+            }).ToArray());
+            return Results.Text(new JsonObject { ["cardSets"] = sets }.ToJsonString(), "application/json");
+        });
+        api.MapPut("/library/cardsets", async (HttpContext context, PlayerLibraryService library) =>
+        {
+            var body = await ReadJsonBody(context);
+            if (body?["disabled"] is not JsonArray items) return BadJson();
+            var disabled = new List<string>();
+            foreach (var item in items)
+            {
+                if (item is not JsonValue value || !value.TryGetValue<string>(out var name)) return BadJson();
+                disabled.Add(name);
+            }
+            var result = library.SetDisabledCardSets(disabled);
+            return JsonResult(result.Ok, result.Message, result.Ok ? 200 : 400);
+        });
+
         // ---------------------------------------------------------- 兑换码（参考 NestJS /admin/redeem）
         api.MapGet("/redeem", (RedeemCodeService redeemCodes) =>
         {

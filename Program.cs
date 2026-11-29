@@ -26,7 +26,8 @@ var users = new UserStoreService(() => fasterKv ??= new FasterKvService(), userD
 users.TryInitializeConfiguredAsync().GetAwaiter().GetResult();
 var codec = new CodecService();
 var playerLibrary = new PlayerLibraryService();
-playerLibrary.InitLibrary("./library/deckCodeIDsTable2.json", "./library/emojiLib.json", "./library/cardbackLib.json");
+playerLibrary.InitLibrary("./library/deckCodeIDsTable2.json", "./library/emojiLib.json", "./library/cardbackLib.json",
+    "./library/cards.json");
 var storeConfig = new StoreConfigService();
 var redeemCodes = new RedeemCodeService();
 var webSocketHub = new WebSocketHubService();
