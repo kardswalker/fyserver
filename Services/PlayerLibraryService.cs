@@ -40,11 +40,11 @@ public class PlayerLibraryService
         var cardSets = LoadCardSets(cardsPath);
 
         foreach (var c in cs)
-        {
             _cards.Add((new LibraryItem(c.card, 40, 0, c.ID, 0), cardSets.GetValueOrDefault(c.card, UnknownCardSet)));
-            if (!DeckCodeTable.ContainsKey(c.deck_code_id))
-                DeckCodeTable.Add(c.deck_code_id, new CardLookup(c.card, c.deck_code_id, c.ID));
-        }
+
+        // 多张卡共用同一编码时，优先取 cards.json 中实际存在的卡（OrderBy 保持其余条目的原顺序）。
+        foreach (var c in cs.OrderBy(c => cardSets.ContainsKey(c.card) ? 0 : 1))
+            DeckCodeTable.TryAdd(c.deck_code_id, new CardLookup(c.card, c.deck_code_id, c.ID));
 
         foreach (var e in emojis)
             Items.Add(new Item("{}", e, 0));

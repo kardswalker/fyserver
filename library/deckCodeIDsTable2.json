@@ -12578,5 +12578,15 @@
     "ID": 1570,
     "card": "card_event_strategic_focus",
     "deck_code_id": "pk"
+  },
+  {
+    "ID": 0,
+    "card": "card_unit_116th_infantry_regiment",
+    "deck_code_id": "Eb"
+  },
+  {
+    "ID": 0,
+    "card": "card_location_iwo_jima_neutral",
+    "deck_code_id": "Ec"
   }
 ]
