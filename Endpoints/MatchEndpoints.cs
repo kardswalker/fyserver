@@ -240,7 +240,7 @@ public static class MatchEndpoints
         app.MapGet("/config", () => Results.Ok(new ServerConfigDto(
             XserverClosed: "",
             XserverClosedHeader: "Server maintenance",
-            ForgotPasswordUrl: "https://pornhub.com"
+            ForgotPasswordUrl: ""
         )));
 
         app.MapPost("/matches/v2/{id}/actions", async (int id, MatchActionEn matchActionen, HttpContext context,
